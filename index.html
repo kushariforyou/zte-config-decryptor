@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZTE config.bin Decryptor</title>
+<meta name="claude:search" content="A local tool that decrypts a ZTE router config.bin backup and shows the PPPoE username and password. Drop in the file, optionally add the device serial and MAC, and it tries every known ZTE key and key-generator to decrypt and decompress the config XML. Everything runs in the browser; the file is never uploaded. Also called a ZTE config decoder or router password recovery tool.">
+<style>
+:root{
+  --bg:#0f1216; --panel:#171c22; --panel2:#1e252d; --line:#2a333d;
+  --fg:#e8edf2; --muted:#9aa7b2; --accent:#4ea1ff; --accent2:#2d7fe0;
+  --ok:#43c488; --warn:#e0a53b; --err:#ef6a6a; --chip:#232c35;
+}
+@media (prefers-color-scheme: light){
+  :root{--bg:#f4f6f8;--panel:#ffffff;--panel2:#f0f3f6;--line:#dbe2e8;--fg:#121820;--muted:#5a6672;--chip:#eef2f5;}
+}
+*{box-sizing:border-box}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:820px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:24px;margin:0 0 4px;letter-spacing:-.3px}
+.sub{color:var(--muted);margin:0 0 18px;font-size:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin:14px 0}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:34px 18px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s;background:var(--panel)}
+.drop.drag{border-color:var(--accent);background:var(--panel2)}
+.drop strong{color:var(--accent)}
+.drop .hint{color:var(--muted);font-size:13px;margin-top:6px}
+.filepill{display:none;align-items:center;gap:10px;margin-top:12px;background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px}
+.filepill .nm{font-weight:600}
+.filepill .sz{color:var(--muted)}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:11px 16px;background:var(--accent2);color:#fff;font-weight:600}
+button.secondary{background:var(--chip);color:var(--fg);border:1px solid var(--line);font-weight:500}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+details.adv{margin-top:12px}
+details.adv summary{cursor:pointer;color:var(--muted);font-size:13px;user-select:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+@media (max-width:560px){.grid{grid-template-columns:1fr}}
+label.f{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
+input[type=text]{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--fg);font:inherit}
+.status{margin-top:14px;font-size:14px;min-height:20px}
+.status .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:8px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.err{color:var(--err)} .okc{color:var(--ok)} .warnc{color:var(--warn)}
+.result{display:none}
+.cred{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:10px;padding:14px;margin:10px 0}
+.cred.off{border-left-color:var(--muted);opacity:.8}
+.cred .tag{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:8px}
+.kv{display:flex;align-items:center;gap:10px;margin:6px 0;flex-wrap:wrap}
+.kv .k{width:92px;color:var(--muted);font-size:13px}
+.kv .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:4px 9px;user-select:all}
+.kv button{padding:5px 10px;font-size:12px}
+.meta{font-size:13px;color:var(--muted);margin-top:6px}
+.meta code{background:var(--chip);padding:1px 6px;border-radius:5px;color:var(--fg)}
+textarea{width:100%;height:220px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--fg);font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:10px;resize:vertical}
+.footer{color:var(--muted);font-size:12px;margin-top:22px;text-align:center}
+.inline-note{background:var(--chip);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-size:12.5px;color:var(--muted);margin-top:10px}
+h3{font-size:15px;margin:18px 0 2px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ZTE config.bin Decryptor</h1>
+  <p class="sub">Recover the PPPoE username &amp; password (and more) from a ZTE router config backup. Everything runs locally in your browser — the file is never uploaded.</p>
+
+  <div class="card">
+    <div id="drop" class="drop">
+      <div>Drop your <strong>config.bin</strong> here, or click to choose</div>
+      <div class="hint">.bin / .cfg backup exported from a ZTE router</div>
+      <input id="file" type="file" accept=".bin,.cfg,.conf,application/octet-stream" style="display:none">
+    </div>
+    <div id="filepill" class="filepill">
+      <span class="nm" id="fname"></span><span class="sz" id="fsize"></span>
+    </div>
+
+    <details class="adv">
+      <summary>Advanced — serial / MAC / password (only needed for some models; try without first)</summary>
+      <div class="grid">
+        <div><label class="f">Serial number</label><input id="serial" type="text" placeholder="e.g. ZTEG..."></div>
+        <div><label class="f">MAC address</label><input id="mac" type="text" placeholder="e.g. AA:BB:CC:DD:EE:FF"></div>
+        <div><label class="f">Long password (TagParams 4100)</label><input id="longpass" type="text" placeholder="rarely needed"></div>
+        <div><label class="f">Model (Type-3 devices)</label><input id="model" type="text" placeholder="e.g. H288A"></div>
+      </div>
+      <div class="inline-note">Most devices decrypt with no extra input. Serial/MAC help with units that derive the key per-device (some F-series/GPON and newer models).</div>
+    </details>
+
+    <div class="row" style="margin-top:14px">
+      <button id="go" disabled>Decrypt</button>
+      <button id="clear" class="secondary">Clear</button>
+    </div>
+    <div id="status" class="status"></div>
+  </div>
+
+  <div id="result" class="result">
+    <div class="card">
+      <div id="summary" class="meta"></div>
+      <div id="pppoe"></div>
+      <div id="others"></div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h3 style="margin:0">Full decrypted config (XML)</h3>
+        <button id="copyxml" class="secondary">Copy XML</button>
+      </div>
+      <textarea id="xml" readonly spellcheck="false"></textarea>
+      <div class="inline-note">Downloads are blocked in this sandbox — use “Copy XML”, paste into a text editor, and save as <code>config.xml</code> if you want to keep it.</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    Runs 100% in your browser · no network calls · based on the open-source ZTE config format (zcu).
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+<script>
+"use strict";
+
+/* ---------- ZTE key / keygen tables (ported from zcu) ---------- */
+const KNOWN_KEYS = {
+  "MIK@0STzKpB%qJZe":["zxhn h118n e"],
+  "MIK@0STzKpB%qJZf":["zxhn h118n v"],
+  "402c38de39bed665":["zxhn h267a"],
+  "Q#Zxn*x3kVLc":["zxhn h168n v2"],
+  "Wj":["zxhn h298n"],
+  "m8@96&ZG3Nm7N&Iz":["zxhn h298a"],
+  "GrWM2Hz&LTvz&f^5":["zxhn h108n"],
+  "GrWM3Hz&LTvz&f^9":["zxhn h168n v3","zxhn h168n h"],
+  "Renjx%2$CjM":["zxhn h208n","zxv10 h201l"],
+  "tHG@Ti&GVh@ql3XN":["zxhn h267n"],
+  "SDEwOE5WMi41Uk9T":["TODO"]
+};
+const KNOWN_SIGNATURES = ["H1600","H188A","H196Q","H268Q","H288A","H298Q","ZTEH1600"];
+const KNOWN_MODELS = ["H268Q","H298Q","H188A","H288A","H267AV1_CZ","H1600","ZTE H1600"];
+const TYPE3_KEY_IVS = [["H267AV1_CZkey","H267AV1_CZIV"]];
+const KEY_SUFFIXES = ["Wj%2$CjM"];
+const KEYPAIR_SUFFIXES = [["",""],["key","IV"],["Key02660004","Iv02660004"],
+  ["Key02670001","Iv02670001"],["Key02710001","Iv02710001"],["Key02710010","Iv02710010"],
+  ["Key02721401","Iv02721401"],["8cc72b05705d5c46f412af8cbed55aa","667b02a85c61c786def4521b060265e"]];
+const KEYPAIR_PREFIXES = [["",""],["8cc72b05705d5c46","667b02a85c61c786"],["8dc79b15726d5c46","678b02a85c63c786"]];
+const KNOWN_KEYPAIRS = [
+  ["H267AV1_CZkey","H267AV1_CZIV"],
+  ["8cc72b05705d5c46f412af8cbed55aad","667b02a85c61c786def4521b060265e8"],
+  ["8dc79b15726d5c46d412af8cbed65aad","678b02a85c63c786def4523b061265e8"],
+  ["L04&Product@5A238dc79b15726d5c06","ZTE%FN$GponNJ025678b02a85c63c706"],
+  ["f680v9.0","ZTE%FN$GponNJ025"],
+  ["H6107AV10Key20102021","ZTE%FN$GponNJ025"],
+  ["SR7410Key80748010","SR7410Iv80748010"],
+  ["SR7110Key80718010","SR7110Iv80718010"]
+];
+const PWD_KEYPAIR_SUFFIXES = [["",""],["Mcd5c46e","G21b667b"]];
+const MAC_SERIAL_IVS = ["ZTE%FN$GponNJ025"];
+
+const ZTE_MAGIC=[0x99999999,0x44444444,0x55555555,0xaaaaaaaa];
+const SIGNATURE_MAGIC=0x04030201;
+const PAYLOAD_MAGIC=0x01020304;
+
+/* ---------- byte / crypto helpers ---------- */
+const te=new TextEncoder();
+function u8(a){return a instanceof Uint8Array?a:new Uint8Array(a);}
+function concat(arrs){let n=0;for(const a of arrs)n+=a.length;const o=new Uint8Array(n);let p=0;for(const a of arrs){o.set(a,p);p+=a.length;}return o;}
+function be32(b,off){return ((b[off]<<24)|(b[off+1]<<16)|(b[off+2]<<8)|b[off+3])>>>0;}
+function bytesToWA(bytes){const w=[];for(let i=0;i<bytes.length;i++)w[i>>>2]|=bytes[i]<<(24-(i%4)*8);return CryptoJS.lib.WordArray.create(w,bytes.length);}
+function waToBytes(wa){const{words,sigBytes}=wa;const o=new Uint8Array(sigBytes);for(let i=0;i<sigBytes;i++)o[i]=(words[i>>>2]>>>(24-(i%4)*8))&0xff;return o;}
+function sha256Bytes(str){return waToBytes(CryptoJS.SHA256(CryptoJS.enc.Utf8.parse(str)));}
+function md5hex(str){return CryptoJS.MD5(CryptoJS.enc.Utf8.parse(str)).toString(CryptoJS.enc.Hex);}
+function md5_to_hex16(str){return md5hex(str).slice(0,16);}            // zcu md5_to_hex -> [:16]
+function ecbKeyBytes(str){const b=te.encode(str);const k=new Uint8Array(16);k.set(b.subarray(0,16));return k;}
+function aesEcbDec(ct,keyBytes){const d=CryptoJS.AES.decrypt({ciphertext:bytesToWA(ct)},bytesToWA(keyBytes),{mode:CryptoJS.mode.ECB,padding:CryptoJS.pad.NoPadding});return waToBytes(d);}
+function aesCbcDec(ct,keyBytes,ivBytes){const d=CryptoJS.AES.decrypt({ciphertext:bytesToWA(ct)},bytesToWA(keyBytes),{iv:bytesToWA(ivBytes),mode:CryptoJS.mode.CBC,padding:CryptoJS.pad.NoPadding});return waToBytes(d);}
+function macToStr(mac,reverse,sep){let m=mac.trim().replace(/[:\-\s]/g,"");if(m.length!==12||/[^0-9a-fA-F]/.test(m))throw new Error("bad MAC");let b=[];for(let i=0;i<12;i+=2)b.push(parseInt(m.substr(i,2),16));if(reverse)b.reverse();return b.map(x=>x.toString(16).padStart(2,"0")).join(sep);}
+
+/* ---------- container parsing ---------- */
+function parseContainer(bytes){
+  let pos=0;
+  if(bytes.length>=16 && be32(bytes,0)===ZTE_MAGIC[0] && be32(bytes,4)===ZTE_MAGIC[1] &&
+     be32(bytes,8)===ZTE_MAGIC[2] && be32(bytes,12)===ZTE_MAGIC[3]){
+    pos=128; // fixed 128-byte header
+  }
+  let signature="";
+  if(pos+12<=bytes.length && be32(bytes,pos)===SIGNATURE_MAGIC){
+    const sigLen=be32(bytes,pos+8); pos+=12;
+    signature=new TextDecoder().decode(bytes.subarray(pos,pos+sigLen)); pos+=sigLen;
+  }
+  if(!(pos+60<=bytes.length && be32(bytes,pos)===PAYLOAD_MAGIC))
+    throw new Error("Not a recognisable ZTE config (payload header not found).");
+  const payloadType=be32(bytes,pos+4);
+  pos+=60;
+  return {signature,payloadType,dataStart:pos};
+}
+
+/* read the chunk stream and return concatenated ciphertext + total decrypted size.
+   ECB (Xcryptor) header order: (chunk_size, dec_size, more)
+   CBC (CBCXcryptor) header order: (dec_size, chunk_size, more) */
+function readChunks(bytes,pos,cbc){
+  const parts=[]; let totalDec=0;
+  while(pos+12<=bytes.length){
+    const a=be32(bytes,pos),b=be32(bytes,pos+4),more=be32(bytes,pos+8); pos+=12;
+    const chunkSize=cbc?b:a, decSize=cbc?a:b;
+    if(chunkSize<0||pos+chunkSize>bytes.length) throw new Error("chunk overflow");
+    parts.push(bytes.subarray(pos,pos+chunkSize)); pos+=chunkSize; totalDec+=decSize;
+    if(more===0) break;
+  }
+  let ct=concat(parts);
+  if(ct.length%16!==0) ct=ct.subarray(0,ct.length-(ct.length%16));
+  return {ct,totalDec:Math.min(totalDec,ct.length)||ct.length};
+}
+
+function decryptPayload(bytes,dataStart,keyStr,ivStr,cbc){
+  const {ct,totalDec}=readChunks(bytes,dataStart,cbc);
+  let pt;
+  if(!cbc){ pt=aesEcbDec(ct,ecbKeyBytes(keyStr)); }
+  else{ const key=sha256Bytes(keyStr); const iv=sha256Bytes(ivStr!=null?ivStr:keyStr).subarray(0,16); pt=aesCbcDec(ct,key,iv); }
+  return pt.subarray(0,totalDec||pt.length);
+}
+
+/* oracle: does decrypted output look like a valid inner payload / zlib / xml? */
+function looksDecrypted(pt){
+  if(pt.length<4) return false;
+  if(be32(pt,0)===PAYLOAD_MAGIC) return true;                 // nested payload header
+  if(pt[0]===0x3c) return true;                               // '<'  (<DB> / <?xml)
+  if(pt[0]===0x78 && (pt[1]===0x9c||pt[1]===0xda||pt[1]===0x01)) return true; // zlib
+  return false;
+}
+
+/* ---------- candidate key list (HANDLERS order from zcu auto.py) ---------- */
+function buildCandidates(signature,serial,mac,longpass,model){
+  const out=[]; const seen=new Set();
+  const add=(k,iv,cbc,src)=>{const id=(cbc?"C":"E")+"|"+k+"|"+(iv==null?"":iv);if(seen.has(id))return;seen.add(id);out.push({key:k,iv:iv,cbc:cbc,src:src});};
+
+  // 1. ECB — hardcoded known keys
+  for(const k of Object.keys(KNOWN_KEYS)) add(k,null,false,"known key");
+
+  // 2. ECB — mac keypairs
+  if(mac){ try{ for(const suf of KEY_SUFFIXES) add(md5_to_hex16(macToStr(mac,false,"").slice(6)+suf),null,false,"mac"); }catch(e){} }
+
+  // mac+serial list (shared by ECB and CBC handlers)
+  const macSerial=[];
+  if(mac&&serial){ try{
+    for(const iv of MAC_SERIAL_IVS){
+      const S=serial;
+      const forms=[
+        [S+macToStr(mac,false,""),iv],[S+macToStr(mac,true,""),iv],
+        [S+macToStr(mac,false,":"),iv],[S+macToStr(mac,true,":"),iv],
+        [S.slice(4)+macToStr(mac,false,""),iv],[S.slice(4)+macToStr(mac,true,""),iv],
+        [S.slice(4)+macToStr(mac,false,":"),iv],[S.slice(4)+macToStr(mac,true,":"),iv],
+        [S.slice(-8)+macToStr(mac,false,""),iv],[S.slice(-8)+macToStr(mac,true,""),iv],
+        [S.slice(-8)+macToStr(mac,false,":"),iv],[S.slice(-8)+macToStr(mac,true,":"),iv],
+        [S.slice(0,8)+macToStr(mac,false,""),iv],[S.slice(0,8)+macToStr(mac,true,""),iv],
+        [S.slice(0,8)+macToStr(mac,false,":"),iv],[S.slice(0,8)+macToStr(mac,true,":"),iv],
+        [md5_to_hex16(S+macToStr(mac,true,"")),null],
+        [md5_to_hex16(S+macToStr(mac,false,"")),null],
+        [md5_to_hex16(S.slice(-8)+macToStr(mac,true,"")),null],
+        [md5_to_hex16(S.slice(-8)+macToStr(mac,false,"")),null]
+      ];
+      for(const f of forms) macSerial.push(f);
+    }
+  }catch(e){} }
+
+  // 3. ECB — mac+serial
+  for(const [k,iv] of macSerial) add(k,iv,false,"mac+serial");
+
+  // 4. CBC — signature keypairs
+  const sigs=[];
+  if(signature){ sigs.push(signature); sigs.push(signature.replace(/ /g,"")); }
+  for(const s of KNOWN_SIGNATURES) sigs.push(s);
+  for(const s of sigs) for(const [k,iv] of KEYPAIR_SUFFIXES) add(s+k,s+iv,true,"signature");
+  for(const [k,iv] of KNOWN_KEYPAIRS) add(k,iv,true,"known keypair");
+
+  // Type-3 style model keys (model,model) + known type-3 pairs
+  const models=[]; if(model) models.push(model); for(const m of KNOWN_MODELS) models.push(m);
+  for(const m of models) add(m,m,true,"model");
+  for(const [k,iv] of TYPE3_KEY_IVS) add(k,iv,true,"type3");
+
+  // 5. CBC — serial keypairs
+  if(serial) for(const [kp,ivp] of KEYPAIR_PREFIXES) add(kp+serial,ivp+serial,true,"serial");
+
+  // 6. CBC — mac+serial
+  for(const [k,iv] of macSerial) add(k,iv,true,"mac+serial");
+
+  // 7. CBC — mac+serial+password
+  if(mac&&serial&&longpass){ try{
+    const macC=macToStr(mac,false,":");
+    for(const [k,iv] of PWD_KEYPAIR_SUFFIXES) add(longpass+serial+k, iv+macC+longpass, true, "mac+serial+password");
+  }catch(e){} }
+
+  return out;
+}
+
+/* ---------- decompression ---------- */
+function decompressBlocks(buf,pos){
+  const parts=[];
+  while(pos+12<=buf.length){
+    const dlen=be32(buf,pos), clen=be32(buf,pos+4), more=be32(buf,pos+8); pos+=12;
+    if(clen<=0||pos+clen>buf.length) throw new Error("bad block");
+    const chunk=buf.subarray(pos,pos+clen);
+    const out=pako.inflate(chunk); // zlib
+    parts.push(out); pos+=clen;
+    if(more===0) break;
+  }
+  if(!parts.length) throw new Error("no blocks");
+  return concat(parts);
+}
+function looksXml(bytes){
+  if(!bytes||bytes.length<4) return false;
+  const h=new TextDecoder().decode(bytes.subarray(0,64));
+  return h.indexOf("<DB>")>=0 || h.indexOf("<?xml")>=0 || /<[A-Za-z]/.test(h);
+}
+
+/* turn a decrypted/raw payload into XML bytes, handling nesting + compression */
+function payloadToXml(pt,candidates,depth){
+  depth=depth||0;
+  if(depth>4) throw new Error("too many nested layers");
+  // raw xml?
+  if(pt[0]===0x3c && looksXml(pt)) return pt;
+  // nested payload header?
+  if(pt.length>=60 && be32(pt,0)===PAYLOAD_MAGIC){
+    const innerType=be32(pt,4);
+    if(innerType===0){
+      // compressed, not encrypted: blocks start right after 60-byte header
+      return decompressBlocks(pt,60);
+    } else {
+      // nested ENCRYPTED payload: decrypt again using same candidate set
+      for(const c of candidates){
+        try{
+          const d=decryptPayload(pt,60,c.key,c.iv,c.cbc);
+          if(looksDecrypted(d)) return payloadToXml(d,candidates,depth+1);
+        }catch(e){}
+      }
+      throw new Error("could not decrypt nested payload");
+    }
+  }
+  // try several decompression strategies
+  const tries=[()=>decompressBlocks(pt,0),()=>decompressBlocks(pt,60),()=>pako.inflate(pt)];
+  for(const t of tries){ try{ const o=t(); if(looksXml(o)) return o; }catch(e){} }
+  // scan for a zlib stream
+  for(let i=0;i<Math.min(pt.length-2,256);i++){
+    if(pt[i]===0x78 && (pt[i+1]===0x9c||pt[i+1]===0xda||pt[i+1]===0x01)){
+      try{ const o=pako.inflate(pt.subarray(i)); if(looksXml(o)) return o; }catch(e){}
+    }
+  }
+  if(looksXml(pt)) return pt;
+  throw new Error("decrypted, but could not decompress to XML");
+}
+
+/* ---------- full solve ---------- */
+function solve(bytes,serial,mac,longpass,model){
+  const {signature,payloadType,dataStart}=parseContainer(bytes);
+  let xmlBytes, usedKey=null, usedCbc=null;
+
+  if(payloadType===0){
+    xmlBytes=payloadToXml(bytes.subarray(dataStart),[],0);
+  } else {
+    const candidates=buildCandidates(signature,serial.trim(),mac.trim(),longpass.trim(),model.trim());
+    let decrypted=null, winner=null;
+    for(const c of candidates){
+      try{
+        const pt=decryptPayload(bytes,dataStart,c.key,c.iv,c.cbc);
+        if(looksDecrypted(pt)){ decrypted=pt; winner=c; break; }
+      }catch(e){}
+    }
+    if(!decrypted) throw new Error("NO_KEY");
+    usedKey=winner.key; usedCbc=winner.cbc;
+    xmlBytes=payloadToXml(decrypted,candidates,0);
+  }
+  const xml=new TextDecoder().decode(xmlBytes);
+  return {signature,payloadType,usedKey,usedCbc,xml};
+}
+
+/* ---------- credential extraction ---------- */
+function rowsOf(xml){const re=/<Row\b[^>]*>([\s\S]*?)<\/Row>/g;const rows=[];let m;while((m=re.exec(xml)))rows.push(m[1]);return rows;}
+function dmMap(body){const re=/name="([^"]*)"\s+val="([^"]*)"/g;const map={};let m;while((m=re.exec(body)))map[m[1].toLowerCase()]=m[2];return map;}
+function pick(map,preds){for(const k of Object.keys(map))for(const p of preds)if(p(k))return map[k];return undefined;}
+
+function extractCreds(xml){
+  const ppp=[], wifi=[], other=[];
+  for(const body of rowsOf(xml)){
+    const m=dmMap(body);
+    const user=pick(m,[k=>k==="username",k=>k.includes("username"),k=>k==="user"]);
+    const pass=pick(m,[k=>k==="password",k=>k.includes("password") && !k.includes("old") && !k.includes("confirm")]);
+    if(user!==undefined && user!=="" && pass!==undefined){
+      ppp.push({user,pass,enable:(m["enable"]==="1"||m["enable"]===undefined)});
+    }
+    const ssid=pick(m,[k=>k==="ssid",k=>k.includes("ssid")&&!k.includes("broadcast"),k=>k.includes("essid")]);
+    const wkey=pick(m,[k=>k.includes("keypassphrase"),k=>k.includes("presharedkey"),k=>k.includes("wpakey"),k=>k.includes("passphrase"),k=>k.includes("keypass")]);
+    if(ssid!==undefined && ssid!=="" && wkey!==undefined && wkey!==""){
+      wifi.push({ssid,key:wkey});
+    }
+  }
+  // de-dupe ppp
+  const seen=new Set(), pppU=[];
+  for(const p of ppp){const id=p.user+"|"+p.pass;if(seen.has(id))continue;seen.add(id);pppU.push(p);}
+  const seenW=new Set(), wU=[];
+  for(const w of wifi){const id=w.ssid+"|"+w.key;if(seenW.has(id))continue;seenW.add(id);wU.push(w);}
+  pppU.sort((a,b)=>(b.enable?1:0)-(a.enable?1:0));
+  return {ppp:pppU,wifi:wU};
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+let fileBytes=null;
+
+function fmtSize(n){return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+
+function setStatus(html,cls){const s=$("status");s.className="status "+(cls||"");s.innerHTML=html;}
+
+function kvRow(k,v){
+  return `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span>`+
+         `<button class="copybtn" data-v="${esc(v)}">Copy</button></div>`;
+}
+
+function render(res){
+  const {signature,payloadType,usedKey,usedCbc,xml}=res;
+  const creds=extractCreds(xml);
+
+  let meta=`<span>Signature: <code>${esc(signature||"(none)")}</code></span> &nbsp; `+
+           `<span>Payload type: <code>${payloadType}</code></span>`;
+  if(usedKey!=null) meta+=` &nbsp; <span>Key: <code>${esc(usedKey)}</code> (${usedCbc?"AES-256-CBC":"AES-128-ECB"})</span>`;
+  $("summary").innerHTML=meta;
+
+  // PPPoE
+  let ph="";
+  if(creds.ppp.length){
+    ph=`<h3>PPPoE credentials</h3>`;
+    for(const p of creds.ppp){
+      ph+=`<div class="cred ${p.enable?"":"off"}">`+
+          `<div class="tag">${p.enable?"Active connection":"Disabled profile"}</div>`+
+          kvRow("Username",p.user)+kvRow("Password",p.pass)+`</div>`;
+    }
+  } else {
+    ph=`<div class="cred off"><div class="tag warnc">No PPPoE username/password found</div>`+
+       `<div class="meta">The config decrypted, but no PPP login fields were present. Check the full XML below — your ISP may use DHCP/IPoE instead of PPPoE.</div></div>`;
+  }
+  $("pppoe").innerHTML=ph;
+
+  // Others (WiFi)
+  let oh="";
+  if(creds.wifi.length){
+    oh=`<details class="adv" open><summary>Wi-Fi networks found (${creds.wifi.length})</summary>`;
+    for(const w of creds.wifi){
+      oh+=`<div class="cred"><div class="tag">Wi-Fi</div>`+kvRow("SSID",w.ssid)+kvRow("Password",w.key)+`</div>`;
+    }
+    oh+=`</details>`;
+  }
+  $("others").innerHTML=oh;
+
+  $("xml").value=xml;
+  $("result").style.display="block";
+
+  document.querySelectorAll(".copybtn").forEach(b=>{
+    b.onclick=()=>{navigator.clipboard.writeText(b.dataset.v).then(()=>{const t=b.textContent;b.textContent="Copied";setTimeout(()=>b.textContent=t,1200);}).catch(()=>{});};
+  });
+}
+
+function run(){
+  if(!fileBytes) return;
+  $("result").style.display="none";
+  setStatus('<span class="spin"></span>Decrypting…');
+  // let the spinner paint before the (sync) crunch
+  setTimeout(()=>{
+    try{
+      const res=solve(fileBytes,$("serial").value,$("mac").value,$("longpass").value,$("model").value);
+      setStatus("Decrypted successfully.","okc");
+      render(res);
+    }catch(e){
+      if(e&&e.message==="NO_KEY"){
+        setStatus("Couldn't find a matching key. If you know the device's <b>serial</b> and <b>MAC</b>, add them under Advanced and try again — some models derive the key per-device.","err");
+      }else{
+        setStatus("Error: "+esc(e&&e.message?e.message:String(e)),"err");
+      }
+    }
+  },30);
+}
+
+function loadFile(file){
+  const r=new FileReader();
+  r.onload=()=>{fileBytes=new Uint8Array(r.result);
+    $("fname").textContent=file.name; $("fsize").textContent=" · "+fmtSize(fileBytes.length);
+    $("filepill").style.display="flex"; $("go").disabled=false; setStatus(""); $("result").style.display="none";};
+  r.onerror=()=>setStatus("Could not read that file.","err");
+  r.readAsArrayBuffer(file);
+}
+
+const drop=$("drop"),fileInput=$("file");
+drop.onclick=()=>fileInput.click();
+fileInput.onchange=e=>{if(e.target.files[0])loadFile(e.target.files[0]);};
+["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("drag");}));
+["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("drag");}));
+drop.addEventListener("drop",e=>{if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0]);});
+$("go").onclick=run;
+$("clear").onclick=()=>{fileBytes=null;$("filepill").style.display="none";$("go").disabled=true;$("result").style.display="none";setStatus("");fileInput.value="";["serial","mac","longpass","model"].forEach(i=>$(i).value="");};
+$("copyxml").onclick=()=>{const t=$("xml");t.select();navigator.clipboard.writeText(t.value).then(()=>{const b=$("copyxml");b.textContent="Copied";setTimeout(()=>b.textContent="Copy XML",1200);}).catch(()=>{});};
+</script>
+</body>
+</html>
