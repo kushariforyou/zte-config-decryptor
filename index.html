@@ -369,32 +369,47 @@ function solve(bytes,serial,mac,longpass,model){
 }
 
 /* ---------- credential extraction ---------- */
-function rowsOf(xml){const re=/<Row\b[^>]*>([\s\S]*?)<\/Row>/g;const rows=[];let m;while((m=re.exec(xml)))rows.push(m[1]);return rows;}
 function dmMap(body){const re=/name="([^"]*)"\s+val="([^"]*)"/g;const map={};let m;while((m=re.exec(body)))map[m[1].toLowerCase()]=m[2];return map;}
-function pick(map,preds){for(const k of Object.keys(map))for(const p of preds)if(p(k))return map[k];return undefined;}
+// parse rows with their containing table name
+function allRows(xml){const out=[];const tr=/<Tbl name="([^"]*)"[^>]*>([\s\S]*?)<\/Tbl>/g;let tm;while((tm=tr.exec(xml))){const name=tm[1];const rr=/<Row\b[^>]*>([\s\S]*?)<\/Row>/g;let rm;while((rm=rr.exec(tm[2])))out.push({table:name,dm:dmMap(rm[1])});}return out;}
+// first non-empty value whose key matches any predicate (predicates tried in order)
+function pick(map,preds){for(const p of preds)for(const k of Object.keys(map))if(p(k)&&map[k]!=="")return map[k];return undefined;}
+function wkeyOf(dm){return dm["keypassphrase"]||dm["presharedkey"]||dm["wpapsk"]||dm["wpapresharedkey"]||"";}
 
 function extractCreds(xml){
-  const ppp=[], wifi=[], other=[];
-  for(const body of rowsOf(xml)){
-    const m=dmMap(body);
-    const user=pick(m,[k=>k==="username",k=>k.includes("username"),k=>k==="user"]);
-    const pass=pick(m,[k=>k==="password",k=>k.includes("password") && !k.includes("old") && !k.includes("confirm")]);
-    if(user!==undefined && user!=="" && pass!==undefined){
-      ppp.push({user,pass,enable:(m["enable"]==="1"||m["enable"]===undefined)});
+  const rows=allRows(xml);
+  const ppp=[], logins=[], aps=[], psks=[], wifi=[];
+  for(const {table,dm} of rows){
+    const t=table.toLowerCase();
+    // logins (username + password in the same row)
+    const user=pick(dm,[k=>k==="username",k=>k.includes("username"),k=>k==="user"]);
+    const pass=pick(dm,[k=>k==="password",k=>k.includes("password")&&!k.includes("old")&&!k.includes("confirm")]);
+    if(user!==undefined && pass!==undefined){
+      const rec={user,pass,enable:(dm["enable"]==="1"||dm["enable"]===undefined)};
+      if(t.includes("ppp")) ppp.push(rec); else logins.push(Object.assign(rec,{where:table}));
     }
-    const ssid=pick(m,[k=>k==="ssid",k=>k.includes("ssid")&&!k.includes("broadcast"),k=>k.includes("essid")]);
-    const wkey=pick(m,[k=>k.includes("keypassphrase"),k=>k.includes("presharedkey"),k=>k.includes("wpakey"),k=>k.includes("passphrase"),k=>k.includes("keypass")]);
-    if(ssid!==undefined && ssid!=="" && wkey!==undefined && wkey!==""){
-      wifi.push({ssid,key:wkey});
+    // wifi SSID rows (ESSID/SSID) — may also carry the key inline
+    const ssid=pick(dm,[k=>k==="ssid",k=>k==="essid"]);
+    if(ssid!==undefined){
+      aps.push({vn:(dm["viewname"]||dm["alias"]||"").toLowerCase(),ssid,
+        enable:(dm["enable"]==="1"||dm["enable"]===undefined),sameKey:wkeyOf(dm)});
     }
+    // wifi key rows (often a separate PSK table linked by view-name)
+    const wkey=wkeyOf(dm);
+    if(wkey!==""){ const link=(dm["wlanviewname"]||dm["viewname"]||"").toLowerCase().replace(/\.psk\d*$/,""); psks.push({link,key:wkey}); }
   }
-  // de-dupe ppp
-  const seen=new Set(), pppU=[];
-  for(const p of ppp){const id=p.user+"|"+p.pass;if(seen.has(id))continue;seen.add(id);pppU.push(p);}
-  const seenW=new Set(), wU=[];
-  for(const w of wifi){const id=w.ssid+"|"+w.key;if(seenW.has(id))continue;seenW.add(id);wU.push(w);}
-  pppU.sort((a,b)=>(b.enable?1:0)-(a.enable?1:0));
-  return {ppp:pppU,wifi:wU};
+  // join each SSID to its passphrase (same row, else PSK row whose WLANViewName matches the AP's ViewName)
+  for(const ap of aps){
+    let key=ap.sameKey;
+    if(!key && ap.vn){const m=psks.find(p=>p.link===ap.vn);if(m)key=m.key;}
+    wifi.push({ssid:ap.ssid,key:key||"",enable:ap.enable});
+  }
+  const dedupe=(arr,idf)=>{const s=new Set(),o=[];for(const x of arr){const id=idf(x);if(s.has(id))continue;s.add(id);o.push(x);}return o;};
+  return {
+    ppp:dedupe(ppp,p=>p.user+"|"+p.pass).sort((a,b)=>(b.enable?1:0)-(a.enable?1:0)),
+    wifi:dedupe(wifi,w=>w.ssid+"|"+w.key).sort((a,b)=>(b.enable?1:0)-(a.enable?1:0)),
+    logins:dedupe(logins,l=>l.user+"|"+l.pass+"|"+l.where)
+  };
 }
 
 /* ---------- UI ---------- */
@@ -435,12 +450,19 @@ function render(res){
   }
   $("pppoe").innerHTML=ph;
 
-  // Others (WiFi)
+  // Wi-Fi + other logins
   let oh="";
   if(creds.wifi.length){
-    oh=`<details class="adv" open><summary>Wi-Fi networks found (${creds.wifi.length})</summary>`;
+    oh+=`<h3>Wi-Fi networks</h3>`;
     for(const w of creds.wifi){
-      oh+=`<div class="cred"><div class="tag">Wi-Fi</div>`+kvRow("SSID",w.ssid)+kvRow("Password",w.key)+`</div>`;
+      oh+=`<div class="cred ${w.enable?"":"off"}"><div class="tag">${w.enable?"Wi-Fi":"Wi-Fi (disabled)"}</div>`+
+          kvRow("SSID",w.ssid)+kvRow("Password",w.key!==""?w.key:"(open — no password)")+`</div>`;
+    }
+  }
+  if(creds.logins && creds.logins.length){
+    oh+=`<details class="adv"><summary>Other logins found (${creds.logins.length}) — router admin, TR-069, etc.</summary>`;
+    for(const l of creds.logins){
+      oh+=`<div class="cred off"><div class="tag">${esc(l.where)}</div>`+kvRow("Username",l.user)+kvRow("Password",l.pass)+`</div>`;
     }
     oh+=`</details>`;
   }
